@@ -21,10 +21,12 @@ export class RoboticsController {
 
   @Get()
   async findAll(@Query('status') status?: string) {
-    if (status && status !== 'published' && status !== 'draft') {
+    const cleanStatus = status?.trim().toLowerCase();
+    if (cleanStatus && cleanStatus !== 'published' && cleanStatus !== 'draft' && cleanStatus !== 'all') {
       throw new BadRequestException('status must be published or draft');
     }
-    return this.roboticsService.findAll(status || undefined);
+    const filter = cleanStatus === 'published' || cleanStatus === 'draft' ? cleanStatus : undefined;
+    return this.roboticsService.findAll(filter);
   }
 
   @Get(':id')
@@ -37,19 +39,19 @@ export class RoboticsController {
     if (!dto.title || !dto.level || !dto.duration || !dto.description) {
       throw new BadRequestException('title, level, duration, and description are required');
     }
-    if (!dto.learningObjectives || !Array.isArray(dto.learningObjectives)) {
-      throw new BadRequestException('learningObjectives must be an array');
-    }
-    if (!dto.requiredComponents || !Array.isArray(dto.requiredComponents)) {
-      throw new BadRequestException('requiredComponents must be an array');
-    }
-    if (!dto.skills || !Array.isArray(dto.skills)) {
-      throw new BadRequestException('skills must be an array');
-    }
+    const learningObjectives = Array.isArray(dto.learningObjectives) ? dto.learningObjectives : [];
+    const requiredComponents = Array.isArray(dto.requiredComponents) ? dto.requiredComponents : [];
+    const skills = Array.isArray(dto.skills) ? dto.skills : [];
+
     if (dto.status && dto.status !== 'draft' && dto.status !== 'published') {
       throw new BadRequestException('status must be draft or published');
     }
-    return this.roboticsService.create(dto);
+    return this.roboticsService.create({
+      ...dto,
+      learningObjectives,
+      requiredComponents,
+      skills,
+    });
   }
 
   @Put(':id')

@@ -1,4 +1,4 @@
-import { IsString, IsOptional, IsArray, IsIn, IsUrl } from 'class-validator';
+import { IsString, IsOptional, IsArray, IsIn } from 'class-validator';
 
 export class UpdateRoboticsProjectDto {
   @IsOptional()
@@ -22,7 +22,7 @@ export class UpdateRoboticsProjectDto {
   category?: string;
 
   @IsOptional()
-  @IsUrl()
+  @IsString()
   imageUrl?: string;
 
   @IsOptional()
@@ -38,11 +38,11 @@ export class UpdateRoboticsProjectDto {
   skills?: string[];
 
   @IsOptional()
-  @IsUrl()
+  @IsString()
   codeUrl?: string;
 
   @IsOptional()
-  @IsUrl()
+  @IsString()
   instructionsUrl?: string;
 
   @IsOptional()
