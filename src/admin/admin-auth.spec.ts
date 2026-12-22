@@ -16,47 +16,69 @@ describe('Auth & Admin API authorization flow', () => {
   let previousSecret: string | undefined;
   let previousExpiresIn: string | undefined;
 
-  const mockAdmins = [
-    {
-      id: 'super-1',
-      email: 'super@yubokits.com',
-      name: 'Super Admin',
-      role: 'SUPER_ADMIN',
-      createdAt: new Date('2026-09-27T12:31:23.232Z'),
-    },
-    {
-      id: 'admin-1',
-      email: 'admin@yubokits.com',
-      name: 'Regular Admin',
-      role: 'ADMIN',
-      createdAt: new Date('2026-09-27T13:43:49.189Z'),
-    },
-  ];
+  let users: Array<{
+    id: string;
+    email: string;
+    name: string;
+    role: 'ADMIN' | 'SUPER_ADMIN';
+    password: string;
+    createdAt: Date;
+  }> = [];
 
   let passwordHash = '';
 
   const prismaMock = {
     user: {
       findUnique: vi.fn(async ({ where }: { where: { email?: string; id?: string } }) => {
-        if (where.email === 'super@yubokits.com') {
-          return { ...mockAdmins[0], password: passwordHash };
-        }
-        if (where.email === 'admin@yubokits.com') {
-          return { ...mockAdmins[1], password: passwordHash };
-        }
-        if (where.id === 'super-1') {
-          return mockAdmins[0];
-        }
-        return null;
+        const found = users.find((u) =>
+          where.email ? u.email === where.email : where.id ? u.id === where.id : false,
+        );
+        return found ? { ...found } : null;
       }),
-      findMany: vi.fn(async () => mockAdmins),
-      create: vi.fn(async ({ data }: { data: { email: string; name: string; role: string } }) => ({
-        id: 'admin-new',
-        email: data.email,
-        name: data.name,
-        role: data.role,
-        createdAt: new Date('2026-09-28T00:00:00.000Z'),
-      })),
+      findMany: vi.fn(async () =>
+        users.map(({ id, email, name, role, createdAt }) => ({
+          id,
+          email,
+          name,
+          role,
+          createdAt,
+        })),
+      ),
+      create: vi.fn(async ({ data }: { data: { email: string; password: string; name: string; role: 'ADMIN' | 'SUPER_ADMIN' } }) => {
+        const created = {
+          id: 'admin-new',
+          email: data.email,
+          password: data.password,
+          name: data.name,
+          role: data.role,
+          createdAt: new Date('2026-09-28T00:00:00.000Z'),
+        };
+        users.push(created);
+        return {
+          id: created.id,
+          email: created.email,
+          name: created.name,
+          role: created.role,
+          createdAt: created.createdAt,
+        };
+      }),
+      update: vi.fn(async ({ where, data }: { where: { id: string }; data: Partial<{ email: string; name: string; password: string }> }) => {
+        const idx = users.findIndex((u) => u.id === where.id);
+        users[idx] = { ...users[idx], ...data };
+        const updated = users[idx];
+        return {
+          id: updated.id,
+          email: updated.email,
+          name: updated.name,
+          role: updated.role,
+          createdAt: updated.createdAt,
+        };
+      }),
+      delete: vi.fn(async ({ where }: { where: { id: string } }) => {
+        const idx = users.findIndex((u) => u.id === where.id);
+        const [removed] = users.splice(idx, 1);
+        return removed;
+      }),
     },
   };
 
@@ -84,6 +106,24 @@ describe('Auth & Admin API authorization flow', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    users = [
+      {
+        id: 'super-1',
+        email: 'super@yubokits.com',
+        name: 'Super Admin',
+        role: 'SUPER_ADMIN',
+        password: passwordHash,
+        createdAt: new Date('2026-09-27T12:31:23.232Z'),
+      },
+      {
+        id: 'admin-1',
+        email: 'admin@yubokits.com',
+        name: 'Regular Admin',
+        role: 'ADMIN',
+        password: passwordHash,
+        createdAt: new Date('2026-09-27T13:43:49.189Z'),
+      },
+    ];
   });
 
   afterAll(async () => {
@@ -222,5 +262,85 @@ describe('Auth & Admin API authorization flow', () => {
       .set('Authorization', `Bearer ${superToken}`)
       .send({ email: 'new@yubokits.com', password: 'Password123!', role: 'ADMIN' })
       .expect(201);
+  });
+
+  it('6. allows updating own profile (name, email, password) and returns refreshed token', async () => {
+    const superToken = jwtService.sign({
+      sub: 'super-1',
+      email: 'super@yubokits.com',
+      role: 'SUPER_ADMIN',
+    });
+
+    const res = await request(app.getHttpServer())
+      .patch('/admin/profile')
+      .set('Authorization', `Bearer ${superToken}`)
+      .send({
+        name: 'Updated Super',
+        email: 'updated-super@yubokits.com',
+        password: 'NewCode123!',
+      })
+      .expect(200);
+
+    expect(res.body.user).toMatchObject({
+      id: 'super-1',
+      name: 'Updated Super',
+      email: 'updated-super@yubokits.com',
+      role: 'SUPER_ADMIN',
+    });
+    expect(res.body.user.password).toBeUndefined();
+
+    const verified = jwtService.verify(res.body.token, { secret: testSecret });
+    expect(verified.email).toBe('updated-super@yubokits.com');
+
+    // Login works with the new email and new password
+    await request(app.getHttpServer())
+      .post('/auth/login')
+      .send({ email: 'updated-super@yubokits.com', password: 'NewCode123!' })
+      .expect(200);
+
+    // Reject duplicate email belonging to another admin
+    await request(app.getHttpServer())
+      .patch('/admin/profile')
+      .set('Authorization', `Bearer ${res.body.token}`)
+      .send({ email: 'admin@yubokits.com' })
+      .expect(400);
+  });
+
+  it('7. allows SUPER_ADMIN to delete other accounts, prevents self-deletion, and blocks ADMIN from deleting', async () => {
+    const adminToken = jwtService.sign({
+      sub: 'admin-1',
+      email: 'admin@yubokits.com',
+      role: 'ADMIN',
+    });
+
+    await request(app.getHttpServer())
+      .delete('/admin/super-1')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .expect(403);
+
+    const superToken = jwtService.sign({
+      sub: 'super-1',
+      email: 'super@yubokits.com',
+      role: 'SUPER_ADMIN',
+    });
+
+    // Self deletion blocked
+    await request(app.getHttpServer())
+      .delete('/admin/super-1')
+      .set('Authorization', `Bearer ${superToken}`)
+      .expect(400);
+
+    // Deleting another admin succeeds
+    const delRes = await request(app.getHttpServer())
+      .delete('/admin/admin-1')
+      .set('Authorization', `Bearer ${superToken}`)
+      .expect(200);
+
+    expect(delRes.body).toEqual({
+      deleted: true,
+      id: 'admin-1',
+      email: 'admin@yubokits.com',
+    });
+    expect(users).toHaveLength(1);
   });
 });
