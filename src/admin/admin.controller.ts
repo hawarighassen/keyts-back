@@ -1,11 +1,12 @@
 import { Controller, Get, Post, Body, Param, UseGuards, NotFoundException } from '@nestjs/common';
 import { AdminService } from './admin.service.js';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard.js';
+import { AdminGuard } from '../auth/admin.guard.js';
 import { SuperAdminGuard } from '../auth/super-admin.guard.js';
 import { AddAdminDto } from './dto/add-admin.dto.js';
 
 @Controller('admin')
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, AdminGuard)
 export class AdminController {
   constructor(private readonly adminService: AdminService) {}
 

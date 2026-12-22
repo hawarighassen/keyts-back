@@ -2,13 +2,12 @@ import { Module } from '@nestjs/common';
 import { AdminController } from './admin.controller.js';
 import { AdminService } from './admin.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
-import { JwtConfigModule } from '../jwt-config.module.js';
-import { SuperAdminGuard } from '../auth/super-admin.guard.js';
+import { AuthModule } from '../auth/auth.module.js';
 
 @Module({
-  imports: [JwtConfigModule],
+  imports: [AuthModule],
   controllers: [AdminController],
-  providers: [AdminService, PrismaService, SuperAdminGuard],
+  providers: [AdminService, PrismaService],
   exports: [AdminService],
 })
 export class AdminModule {}
